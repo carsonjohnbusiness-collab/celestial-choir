@@ -1,5 +1,10 @@
 import type { SkyState } from "@/types/sky";
 import type { EmotionalProfile } from "@/lib/astrology/emotionalProfile";
+import type {
+  ModeResolutionDetails,
+  TonicResolutionDetails
+} from "@/lib/harmony/celestialHarmony";
+import type { CelestialTimbreState } from "@/lib/harmony/celestialTimbre";
 
 export type TuningSystem = "equal" | "just" | "pythagorean";
 
@@ -7,6 +12,13 @@ export type CelestialChord = {
   name: string;
   notes: string[];
   degree: number;
+};
+
+export type LeadPatternNote = {
+  note: string;
+  durationSeconds: number;
+  delaySeconds: number;
+  role: "tonic" | "chord" | "passing" | "tension";
 };
 
 export type HarmonicState = {
@@ -46,6 +58,13 @@ export type HarmonicState = {
     chordProgression: CelestialChord[];
     chordChangeIntervalSeconds: number;
     voicingStyle: string;
+    tonicResolution: TonicResolutionDetails;
+    modeResolution: ModeResolutionDetails;
+    progressionDegrees: number[];
+    timbreState: CelestialTimbreState;
+    leadPattern: LeadPatternNote[];
+    leadActivity: number;
+    leadTone: CelestialTimbreState["leadTone"];
   };
   sound: {
     synthPalette: string[];

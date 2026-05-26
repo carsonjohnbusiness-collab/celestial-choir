@@ -7,25 +7,13 @@ import {
   buildScale,
   createCelestialChordProgression
 } from "@/lib/harmony/chordProgressions";
-import type { MoonPhaseName, Season, SkyState } from "@/types/sky";
-
-const moonPhaseRoots: Record<MoonPhaseName, string> = {
-  new: "D",
-  waxingCrescent: "E",
-  firstQuarter: "F#",
-  waxingGibbous: "G",
-  full: "A",
-  waningGibbous: "G",
-  lastQuarter: "F",
-  waningCrescent: "D"
-};
-
-const seasonModes: Record<Season, string> = {
-  winter: "aeolian",
-  spring: "lydian",
-  summer: "ionian",
-  autumn: "dorian"
-};
+import {
+  resolveModeFromSky,
+  resolveTonicFromSky
+} from "@/lib/harmony/celestialHarmony";
+import { resolveCelestialTimbre } from "@/lib/harmony/celestialTimbre";
+import type { LeadPatternNote } from "@/types/music";
+import type { MoonPhaseName, SkyState } from "@/types/sky";
 
 const noteNames = [
   "C",
@@ -68,6 +56,56 @@ function scaled(value: number, min: number, max: number): number {
   return min + clamp(value) * (max - min);
 }
 
+function octaveForRegister(register: "low" | "mid" | "high"): number {
+  if (register === "low") {
+    return 3;
+  }
+
+  if (register === "high") {
+    return 5;
+  }
+
+  return 4;
+}
+
+function noteWithoutOctave(note: string): string {
+  return note.replace(/\d/g, "");
+}
+
+function createLeadPattern(
+  scaleNotes: string[],
+  chordDetails: {
+    currentChord: { notes: string[] };
+    chordProgression: Array<{ notes: string[] }>;
+  },
+  timbreState: ReturnType<typeof resolveCelestialTimbre>,
+  tonic: string
+): LeadPatternNote[] {
+  const octave = octaveForRegister(timbreState.leadRegister);
+  const chordTonePool = chordDetails.chordProgression
+    .flatMap((chord) => chord.notes)
+    .map(noteWithoutOctave);
+  const uniqueChordTones = Array.from(new Set(chordTonePool));
+  const passingTone = scaleNotes[1] ?? tonic;
+  const tensionTone = scaleNotes[3] ?? scaleNotes[5] ?? tonic;
+  const noteCount = timbreState.leadActivity > 0.58 ? 5 : timbreState.leadActivity > 0.34 ? 4 : 3;
+  const baseDelay = Math.round(scaled(1 - timbreState.leadActivity, 8, 24));
+  const notes = [
+    { note: tonic, role: "tonic" as const },
+    { note: uniqueChordTones[1] ?? scaleNotes[2] ?? tonic, role: "chord" as const },
+    { note: passingTone, role: "passing" as const },
+    { note: uniqueChordTones[2] ?? scaleNotes[4] ?? tonic, role: "chord" as const },
+    { note: tensionTone, role: "tension" as const }
+  ].slice(0, noteCount);
+
+  return notes.map((entry, index) => ({
+    note: `${entry.note}${entry.role === "tension" && timbreState.leadRegister !== "low" ? octave + 1 : octave}`,
+    durationSeconds: Math.round(scaled(timbreState.padWarmth, 8, 18)),
+    delaySeconds: baseDelay + index * Math.max(2, Math.round(baseDelay * 0.35)),
+    role: entry.role
+  }));
+}
+
 function synthPalette(interpretation: AstrologyInterpretation): string[] {
   const profile = interpretation.emotionalProfile;
   const palette = [...interpretation.soundArchetypes.paletteHints];
@@ -89,13 +127,19 @@ function synthPalette(interpretation: AstrologyInterpretation): string[] {
 
 export function createHarmonicState(
   skyState: SkyState,
-  interpretation = interpretSky(skyState)
+  interpretation = interpretSky(skyState),
+  options?: {
+    chordChangeIntervalSeconds?: number;
+  }
 ): HarmonicState {
-  const tonic = moonPhaseRoots[skyState.moonPhase];
-  const mode = seasonModes[skyState.season];
+  const tonicResolution = resolveTonicFromSky(skyState);
+  const modeResolution = resolveModeFromSky(skyState);
+  const tonic = tonicResolution.pitchClass;
+  const mode = modeResolution.mode;
   const scaleNotes = buildScale(tonic, mode);
   const emotion = interpretation.emotionalProfile;
   const aspectSummary = interpretation.aspectSummary;
+  const timbreState = resolveCelestialTimbre(skyState, skyState.aspects);
 
   const tension = clamp(
     emotion.tension * 0.72 + aspectSummary.dissonance * 0.42 - aspectSummary.consonance * 0.16
@@ -116,17 +160,25 @@ export function createHarmonicState(
       tension * 0.08
   );
   const filterCutoff = Math.round(
-    520 + brightness * 2100 + emotion.warmth * 260 - emotion.introspection * 520
+    420 + brightness * 1350 + emotion.warmth * 180 - emotion.introspection * 520 - emotion.mystery * 220
   );
   const chordDetails = createCelestialChordProgression(
+    skyState,
     {
       music: {
         tonic,
         mode
       }
     },
-    interpretation
+    interpretation,
+    {
+      tonicLongitude: tonicResolution.weightedLongitude,
+      modeResolution,
+      chordChangeIntervalSeconds: options?.chordChangeIntervalSeconds
+    }
   );
+  const leadPattern = createLeadPattern(scaleNotes, chordDetails, timbreState, tonic);
+  const timbreFilterCutoff = Math.round(scaled(timbreState.filterCutoff, 360, 1900));
 
   return {
     timestamp: skyState.timestamp,
@@ -162,20 +214,33 @@ export function createHarmonicState(
       currentChord: chordDetails.currentChord,
       chordProgression: chordDetails.chordProgression,
       chordChangeIntervalSeconds: chordDetails.chordChangeIntervalSeconds,
-      voicingStyle: chordDetails.voicingStyle
+      voicingStyle: chordDetails.voicingStyle,
+      tonicResolution,
+      modeResolution,
+      progressionDegrees: chordDetails.progressionDegrees
+      ,
+      timbreState,
+      leadPattern,
+      leadActivity: timbreState.leadActivity,
+      leadTone: timbreState.leadTone
     },
     sound: {
       synthPalette: synthPalette(interpretation),
-      reverbAmount: clamp(0.26 + emotion.mystery * 0.28 + warmth * 0.14),
-      delayAmount: clamp(0.08 + motion * 0.16 + tension * 0.04),
-      filterCutoff: Math.max(420, Math.min(2600, filterCutoff)),
+      reverbAmount: clamp(0.34 + timbreState.reverbWet * 0.46 + emotion.mystery * 0.12),
+      delayAmount: clamp(0.08 + timbreState.delayWet * 0.32 + motion * 0.035),
+      filterCutoff: Math.max(360, Math.min(1900, Math.round((filterCutoff + timbreFilterCutoff) / 2))),
       modulationRate: Number(
-        (0.025 + motion * 0.12 + interpretation.soundArchetypes.modulation * 0.04).toFixed(3)
+        (
+          0.006 +
+          motion * 0.025 +
+          timbreState.filterMovement * 0.035 +
+          interpretation.soundArchetypes.modulation * 0.008
+        ).toFixed(3)
       ),
-      stereoWidth: clamp(0.38 + emotion.expansion * 0.28 + aspectSummary.stereoWidth * 0.42),
+      stereoWidth: clamp(0.32 + timbreState.stereoWidth * 0.44 + aspectSummary.stereoWidth * 0.22),
       droneLevel: clamp(scaled(emotion.calm, 0.42, 0.62) + emotion.grounding * 0.16),
-      pulseLevel: clamp(0.03 + motion * 0.16),
-      shimmerLevel: clamp(0.08 + emotion.mystery * 0.22 + brightness * 0.08)
+      pulseLevel: clamp(0.012 + motion * 0.075),
+      shimmerLevel: clamp(0.012 + timbreState.shimmerAmount * 0.1 + timbreState.noiseTexture * 0.04)
     }
   };
 }

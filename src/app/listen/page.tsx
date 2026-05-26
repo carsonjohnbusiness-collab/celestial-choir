@@ -22,6 +22,15 @@ const defaultLocation = {
   longitude: -120.8
 };
 
+const chordIntervalPresets: Record<string, number> = {
+  "Lunar Meditation": 38,
+  "Western Astrology": 34,
+  "Music of the Spheres": 32,
+  "Deep Sleep": 54,
+  "Ritual / Ceremony": 42,
+  Experimental: 28
+};
+
 function toDateTimeLocalValue(date: Date): string {
   const offsetMs = date.getTimezoneOffset() * 60 * 1000;
   return new Date(date.getTime() - offsetMs).toISOString().slice(0, 16);
@@ -33,19 +42,25 @@ export default function ListenPage() {
     toDateTimeLocalValue(new Date())
   );
   const [location, setLocation] = useState(defaultLocation);
+  const [selectedMode, setSelectedMode] = useState(modes[0]);
+  const [chordIntervalSeconds, setChordIntervalSeconds] = useState(
+    chordIntervalPresets[modes[0]]
+  );
   const activeSkyState = skyState ?? mockSkyState;
   const astrologyInterpretation = useMemo(
     () => interpretSky(activeSkyState),
     [activeSkyState]
   );
   const harmonicState = useMemo(
-    () => createHarmonicState(activeSkyState, astrologyInterpretation),
-    [activeSkyState, astrologyInterpretation]
+    () =>
+      createHarmonicState(activeSkyState, astrologyInterpretation, {
+        chordChangeIntervalSeconds: chordIntervalSeconds
+      }),
+    [activeSkyState, astrologyInterpretation, chordIntervalSeconds]
   );
   const engineRef = useRef<CelestialToneEngine | null>(null);
   const lastAppliedSkyTimestampRef = useRef<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [selectedMode, setSelectedMode] = useState(modes[0]);
   const [audioStatus, setAudioStatus] = useState("Ready");
   const [skyStatus, setSkyStatus] = useState("Calculating sky");
 
@@ -152,6 +167,11 @@ export default function ListenPage() {
     );
   }
 
+  function selectMode(mode: string) {
+    setSelectedMode(mode);
+    setChordIntervalSeconds(chordIntervalPresets[mode] ?? 45);
+  }
+
   async function togglePlayback() {
     try {
       if (!engineRef.current) {
@@ -211,13 +231,44 @@ export default function ListenPage() {
                 <select
                   id="mode"
                   value={selectedMode}
-                  onChange={(event) => setSelectedMode(event.target.value)}
+                  onChange={(event) => selectMode(event.target.value)}
                   className="w-full rounded-[8px] border border-white/10 bg-space-900 px-4 py-3 text-white outline-none ring-aurora-cyan/30 transition focus:ring-4"
                 >
                   {modes.map((mode) => (
                     <option key={mode}>{mode}</option>
                   ))}
                 </select>
+              </div>
+
+              <div>
+                <div className="mb-2 flex items-center justify-between gap-3">
+                  <label
+                    htmlFor="chord-interval"
+                    className="block text-sm font-medium text-slate-300"
+                  >
+                    Chord Speed
+                  </label>
+                  <span className="text-sm text-slate-300">
+                    {chordIntervalSeconds}s
+                  </span>
+                </div>
+                <input
+                  id="chord-interval"
+                  type="range"
+                  min="20"
+                  max="90"
+                  step="5"
+                  value={chordIntervalSeconds}
+                  onChange={(event) =>
+                    setChordIntervalSeconds(Number(event.target.value))
+                  }
+                  onInput={(event) =>
+                    setChordIntervalSeconds(
+                      Number((event.target as HTMLInputElement).value)
+                    )
+                  }
+                  className="w-full accent-aurora-cyan"
+                />
               </div>
 
               <div>
